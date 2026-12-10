@@ -1,0 +1,19 @@
+# Build artifacts inside addon/v3d/
+*.o
+*.d
+*.a
+*.elf
+*.img
+*.lst
+*.map
+*.bin
+
+# Generated cross-compilation artifacts
+mesa/circle-aarch64.ini
+mesa/stub_libs/
+
+# Sample staging and host binaries
+sample/out/
+bench/linux/v3d_bench_drm
+bench/linux/v3d_bench_x11
+drm_shim/test_drm_shim
