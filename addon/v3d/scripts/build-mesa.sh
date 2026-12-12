@@ -17,7 +17,7 @@ CIRCLE_DIR="$(cd "$V3D_DIR/../.." && pwd)"
 DEFAULT_BASE="$(cd "$CIRCLE_DIR/.." && pwd)"
 
 MESA_REPO="https://gitlab.freedesktop.org/mesa/mesa.git"
-MESA_COMMIT="5719eb72fd"
+MESA_COMMIT="5719eb72fdfa70add61954c51e066b7d3642c729"
 PATCH_FILE="$V3D_DIR/mesa/patches/0001-circle-baremetal-v3dv-static.patch"
 
 MESA_DIR="$DEFAULT_BASE/mesa-v3d"
@@ -57,6 +57,7 @@ while [[ $# -gt 0 ]]; do
         --only)       ONLY="$2"; shift 2 ;;
         --skip-clone) SKIP_CLONE=1; shift ;;
         -j)           JOBS="$2"; shift 2 ;;
+        -j*)          JOBS="${1#-j}"; shift ;;
         -h|--help)    usage; exit 0 ;;
         *)            echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
     esac
@@ -107,13 +108,16 @@ echo "==> Toolchain prefix : $TOOLCHAIN_PREFIX"
 echo "==> Python 3         : $PYTHON3_BIN"
 echo "==> Mesa source      : $MESA_DIR (pinned commit $MESA_COMMIT)"
 
-# 1. Fetch Mesa at exact pinned commit
-if [[ ! -d "$MESA_DIR/.git" ]]; then
+# 1. Fetch Mesa at exact pinned commit (recovers automatically if an earlier clone was interrupted)
+if [[ ! -f "$MESA_DIR/meson.build" ]]; then
     if [[ "$SKIP_CLONE" -eq 1 ]]; then
-        echo "Error: --skip-clone specified but '$MESA_DIR' is not a git checkout." >&2
+        echo "Error: --skip-clone specified but '$MESA_DIR/meson.build' does not exist." >&2
         exit 1
     fi
     echo "==> Fetching Mesa $MESA_COMMIT into $MESA_DIR..."
+    if [[ -d "$MESA_DIR" && ! -f "$MESA_DIR/meson.build" ]]; then
+        rm -rf "$MESA_DIR"
+    fi
     mkdir -p "$MESA_DIR"
     git -C "$MESA_DIR" init -q
     git -C "$MESA_DIR" remote add origin "$MESA_REPO"
@@ -156,12 +160,17 @@ COMMON_MESON_OPTS=(
     -Dplatforms=
     -Dglx=disabled
     -Degl=disabled
+    -Dgbm=disabled
+    -Dglvnd=disabled
     -Dllvm=disabled
     -Dlibunwind=disabled
+    -Dexpat=disabled
     -Dzstd=disabled
     -Dzlib=disabled
     -Dxmlconfig=disabled
     -Dshader-cache=disabled
+    -Ddisplay-info=disabled
+    -Dlmsensors=disabled
     -Dvalgrind=disabled
     -Dtools=
 )
@@ -194,14 +203,45 @@ if [[ "$ONLY" == "gl" || "$ONLY" == "both" ]]; then
             -Dgles1=enabled \
             -Dgles2=enabled
     fi
-    ninja -C "$GL_BUILD" -j"$JOBS"
+    GL_ARCHIVES=(
+        src/broadcom/cle/libbroadcom_cle.a
+        src/broadcom/compiler/libbroadcom_compiler.a
+        src/broadcom/libbroadcom_v3d.a
+        src/broadcom/libbroadcom-v42.a
+        src/broadcom/libbroadcom-v71.a
+        src/broadcom/libv3d_neon.a
+        src/broadcom/perfcntrs/libbroadcom_perfcntrs.a
+        src/broadcom/perfcntrs/libv3d-perfcntrs-v42.a
+        src/broadcom/perfcntrs/libv3d-perfcntrs-v71.a
+        src/broadcom/qpu/libbroadcom_qpu.a
+        src/c11/impl/libmesa_util_c11.a
+        src/compiler/glsl/glcpp/libglcpp.a
+        src/compiler/glsl/libglsl.a
+        src/compiler/glsl/libglsl_util.a
+        src/compiler/libcompiler.a
+        src/compiler/nir/libnir.a
+        src/compiler/spirv/libvtn.a
+        src/gallium/auxiliary/libgallium.a
+        src/gallium/drivers/v3d/libv3d.a
+        src/gallium/drivers/v3d/libv3d-v42.a
+        src/gallium/drivers/v3d/libv3d-v71.a
+        src/gallium/winsys/v3d/drm/libv3dwinsys.a
+        src/mesa/glapi/glapi/libglapi_bridge.a
+        src/mesa/glapi/shared-glapi/libglapi.a
+        src/mesa/libmesa.a
+        src/util/blake3/libblake3.a
+        src/util/libmesa_util.a
+        src/util/libmesa_util_simd.a
+        src/util/libxmlconfig.a
+    )
+    ninja -C "$GL_BUILD" -j"$JOBS" "${GL_ARCHIVES[@]}"
 
     echo "==> Bundling static Mesa Gallium v3d archives into $GL_BUILD/libmesa_v3d_gl.a..."
     MRI_FILE="$GL_BUILD/bundle_v3d_gl.mri"
     {
         echo "CREATE $GL_BUILD/libmesa_v3d_gl.a"
-        find "$GL_BUILD/src" -name '*.a' | sort | while read -r archive; do
-            echo "ADDLIB $archive"
+        for archive in "${GL_ARCHIVES[@]}"; do
+            echo "ADDLIB $GL_BUILD/$archive"
         done
         echo "SAVE"
         echo "END"

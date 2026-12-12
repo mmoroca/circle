@@ -19,4 +19,12 @@
 #define PATH_MAX 4096
 #endif
 
+#ifndef NAME_MAX
+#define NAME_MAX 255
+#endif
+
+#ifndef SSIZE_MAX
+#define SSIZE_MAX __LONG_MAX__
+#endif
+
 #endif /* _V3D_POSIX_LIMITS_H_ */
