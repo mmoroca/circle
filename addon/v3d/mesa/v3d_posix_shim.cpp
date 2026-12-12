@@ -30,7 +30,15 @@
 #include <circle/alloc.h>
 #include <circle/logger.h>
 #include <circle/memory.h>
+#include <circle/sysconfig.h>
 #include <circle/timer.h>
+
+#if KERNEL_MAX_SIZE < 0x1000000
+#error "addon/v3d Mesa builds require KERNEL_MAX_SIZE >= 0x1000000 (32 MiB recommended). Create Config2.mk in the Circle root with: DEFINE += -DKERNEL_MAX_SIZE=0x2000000 -DKERNEL_STACK_SIZE=0x200000 -DDEPTH=32 and GC_SECTIONS = 1, then rebuild lib/."
+#endif
+#if KERNEL_STACK_SIZE < 0x100000
+#error "addon/v3d Mesa builds require KERNEL_STACK_SIZE >= 0x100000 (2 MiB recommended) for the NIR/VIR shader compiler. Set it in Config2.mk and rebuild lib/."
+#endif
 
 #include <v3d/drm_shim/v3d_drm_shim.h>
 #include <xf86drm.h>
@@ -45,6 +53,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/eventfd.h>
+#include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -1195,4 +1205,120 @@ extern "C" int pthread_setschedparam (pthread_t thread, int policy, const struct
 extern "C" int _isatty (int fd)
 {
 	return (fd == 1 || fd == 2) ? 1 : 0;
+}
+
+// =========================================================================
+// Additional POSIX / Linux stubs referenced by unused Mesa utility modules
+// (mesa_cache_db, os_file_notify, anon_file, driver_ddebug, threads_posix).
+// Needed when linking Mesa static archives with --whole-archive and
+// GC_SECTIONS=0.
+// =========================================================================
+
+extern "C" int mkdir (const char *pathname, mode_t mode)
+{
+	(void) pathname;
+	(void) mode;
+	errno = ENOSYS;
+	return -1;
+}
+
+extern "C" int flock (int fd, int operation)
+{
+	(void) fd;
+	(void) operation;
+	errno = ENOSYS;
+	return -1;
+}
+
+extern "C" int ftruncate (int fd, off_t length)
+{
+	(void) fd;
+	(void) length;
+	errno = ENOSYS;
+	return -1;
+}
+
+extern "C" int inotify_init1 (int flags)
+{
+	(void) flags;
+	errno = ENOSYS;
+	return -1;
+}
+
+extern "C" int inotify_add_watch (int fd, const char *pathname, uint32_t mask)
+{
+	(void) fd;
+	(void) pathname;
+	(void) mask;
+	errno = ENOSYS;
+	return -1;
+}
+
+extern "C" int inotify_rm_watch (int fd, int wd)
+{
+	(void) fd;
+	(void) wd;
+	errno = ENOSYS;
+	return -1;
+}
+
+extern "C" int eventfd_read (int fd, eventfd_t *value)
+{
+	(void) fd;
+	(void) value;
+	errno = ENOSYS;
+	return -1;
+}
+
+extern "C" int eventfd_write (int fd, eventfd_t value)
+{
+	(void) fd;
+	(void) value;
+	errno = ENOSYS;
+	return -1;
+}
+
+extern "C" FILE *popen (const char *command, const char *type)
+{
+	(void) command;
+	(void) type;
+	errno = ENOSYS;
+	return 0;
+}
+
+extern "C" int pclose (FILE *stream)
+{
+	(void) stream;
+	errno = ENOSYS;
+	return -1;
+}
+
+extern "C" void sync (void)
+{
+}
+
+extern "C" int pthread_getcpuclockid (pthread_t thread, clockid_t *clock_id)
+{
+	(void) thread;
+	if (clock_id != 0)
+	{
+		*clock_id = CLOCK_MONOTONIC;
+	}
+	return 0;
+}
+
+extern "C" int pthread_mutex_timedlock (pthread_mutex_t *mutex,
+					const struct timespec *abstime)
+{
+	(void) abstime;
+	return pthread_mutex_lock (mutex);
+}
+
+extern "C" void pthread_exit (void *value_ptr)
+{
+	(void) value_ptr;
+	for (;;)
+	{
+		__asm__ volatile ("wfe");
+	}
 }

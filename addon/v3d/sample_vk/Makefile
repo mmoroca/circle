@@ -2,9 +2,10 @@
 # Makefile — Bare-metal Vulkan 1.3 (Mesa v3dv) Circle sample
 #
 
-CIRCLEHOME = ../../..
-MESA_ROOT  ?= $(abspath $(CIRCLEHOME)/../mesa-v3d)
-MESA_BUILD ?= $(abspath $(CIRCLEHOME)/../mesa-v3d-build)
+CIRCLEHOME  = ../../..
+MESA_ROOT   ?= $(abspath $(CIRCLEHOME)/../mesa-v3d)
+MESA_BUILD  ?= $(abspath $(CIRCLEHOME)/../mesa-v3d-build)
+GC_SECTIONS ?= 1
 
 OBJS	= main.o kernel.o
 

@@ -88,10 +88,23 @@ Measured on the **exact same Raspberry Pi 400** (`V3D 4.2.14.0`, `ARM 1800 MHz`,
 
 ## Building from Scratch
 
-### 1. Prerequisites (Linux x86_64 host)
+### 1. Prerequisites & Circle Build Configuration (`Config.mk` + `Config2.mk`)
 
-- An `aarch64-none-elf-` bare-metal GCC toolchain (configure `PREFIX64`, `AARCH = 64`, `RASPPI = 4` or `5` in Circle's `Config.mk`)
+- An `aarch64-none-elf-` bare-metal GCC toolchain (`./configure -r 4 -p aarch64-none-elf-` for Pi 4/400, or `-r 5` for Pi 5; sets `PREFIX64`, `AARCH = 64`, `RASPPI` in `Config.mk`)
 - Host tools: `git`, `meson`, `ninja`, `pkg-config`, `bison`, `flex`, `python3` with `mako` and `pyyaml`
+- Create `Config2.mk` in the Circle root directory (automatically included by `Rules.mk`, not overwritten by `./configure`, and gitignored) **before** building `lib/`:
+
+```makefile
+# Persistent Circle build overrides for V3D + Mesa
+# - KERNEL_MAX_SIZE=32 MiB: statically linked Mesa kernels exceed Circle's 2 MiB default
+# - KERNEL_STACK_SIZE=2 MiB: needed by Mesa's NIR/VIR shader compiler
+# - DEPTH=32: native 32-bit XRGB8888 HDMI framebuffer
+# - GC_SECTIONS=1: strip unused Mesa code/data sections
+DEFINE += -DKERNEL_MAX_SIZE=0x2000000 -DKERNEL_STACK_SIZE=0x200000 -DDEPTH=32
+GC_SECTIONS = 1
+```
+
+*(If Circle's `lib/` was already built before creating `Config2.mk`, run `make -C lib clean` so `startup64.S` and `memory64.cpp` are rebuilt with the updated `KERNEL_MAX_SIZE` and `KERNEL_STACK_SIZE`.)*
 
 ### 2. Fetch, Patch, and Build Static Mesa (`v3dv` + Gallium `v3d`)
 

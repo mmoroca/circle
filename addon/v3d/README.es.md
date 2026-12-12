@@ -88,10 +88,23 @@ Medido en la **misma Raspberry Pi 400** (`V3D 4.2.14.0`, `ARM 1800 MHz`, `V3D 50
 
 ## Compilación desde cero
 
-### 1. Requisitos previos (host Linux x86_64)
+### 1. Requisitos previos y configuración de Circle (`Config.mk` + `Config2.mk`)
 
-- Toolchain GCC bare-metal `aarch64-none-elf-` (configura `PREFIX64`, `AARCH = 64`, `RASPPI = 4` o `5` en `Config.mk` de Circle)
+- Toolchain GCC bare-metal `aarch64-none-elf-` (`./configure -r 4 -p aarch64-none-elf-` para Pi 4/400 o `-r 5` para Pi 5; configura `PREFIX64`, `AARCH = 64` y `RASPPI` en `Config.mk`)
 - Herramientas en host: `git`, `meson`, `ninja`, `pkg-config`, `bison`, `flex`, `python3` con `mako` y `pyyaml`
+- Crea `Config2.mk` en el directorio raíz de Circle (`Rules.mk` lo incluye automáticamente, `./configure` no lo sobrescribe y está en `.gitignore`) **antes** de compilar `lib/`:
+
+```makefile
+# Ajustes persistentes de Circle para V3D + Mesa
+# - KERNEL_MAX_SIZE=32 MiB: los kernels con Mesa estático superan el límite por defecto de 2 MiB
+# - KERNEL_STACK_SIZE=2 MiB: necesario para el compilador de shaders NIR/VIR de Mesa
+# - DEPTH=32: framebuffer HDMI nativo de 32 bits XRGB8888
+# - GC_SECTIONS=1: elimina secciones de código/datos de Mesa no utilizadas
+DEFINE += -DKERNEL_MAX_SIZE=0x2000000 -DKERNEL_STACK_SIZE=0x200000 -DDEPTH=32
+GC_SECTIONS = 1
+```
+
+*(Si ya habías compilado `lib/` antes de crear `Config2.mk`, ejecuta `make -C lib clean` para que `startup64.S` y `memory64.cpp` se recompilen con los nuevos `KERNEL_MAX_SIZE` y `KERNEL_STACK_SIZE`.)*
 
 ### 2. Descargar, parchear y compilar Mesa estático (`v3dv` + Gallium `v3d`)
 

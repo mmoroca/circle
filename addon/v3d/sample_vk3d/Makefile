@@ -2,9 +2,10 @@
 # Makefile — Full-screen Bare-Metal Vulkan 1.3 3D Demo (Circle WSI + Mesa v3dv)
 #
 
-CIRCLEHOME = ../../..
-MESA_ROOT  ?= $(abspath $(CIRCLEHOME)/../mesa-v3d)
-MESA_BUILD ?= $(abspath $(CIRCLEHOME)/../mesa-v3d-build)
+CIRCLEHOME  = ../../..
+MESA_ROOT   ?= $(abspath $(CIRCLEHOME)/../mesa-v3d)
+MESA_BUILD  ?= $(abspath $(CIRCLEHOME)/../mesa-v3d-build)
+GC_SECTIONS ?= 1
 
 OBJS	= main.o kernel.o
 

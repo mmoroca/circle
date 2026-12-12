@@ -6,6 +6,7 @@
 CIRCLEHOME    = ../../..
 MESA_ROOT     ?= $(abspath $(CIRCLEHOME)/../mesa-v3d)
 MESA_GL_BUILD ?= $(abspath $(CIRCLEHOME)/../mesa-v3d-gl-build)
+GC_SECTIONS   ?= 1
 
 OBJS	= main.o kernel.o
 
