@@ -22,6 +22,7 @@
 #include "v3d_gl_mesa_glue.h"
 
 #include <circle/bcmframebuffer.h>
+#include <circle/logger.h>
 #include <circle/synchronize.h>
 #include <circle/timer.h>
 #include <v3d/drm_shim/v3d_drm_shim.h>
@@ -72,14 +73,35 @@ struct TCircleEglSurface
 	uint32_t           width;
 	uint32_t           height;
 	uint32_t           pitch;
+	uint32_t           actualBpp;
 	uint32_t           numBuffers;
 	uint32_t           fbBoHandle;
 	int                fbPrimeFd;
 	uint8_t           *pFbBase;
+	uint8_t           *pShadowBgra;
 	bool               zeroCopy;
 	bool               flushedThisFrame;
 	uint64_t           lastGpuUs;
 };
+
+static void BlitBgraToRgb565 (uint8_t *pDst, uint32_t dstPitch,
+			      const uint8_t *pSrc, uint32_t w, uint32_t h)
+{
+	const uint32_t srcPitch = w * 4U;
+	for (uint32_t y = 0U; y < h; ++y)
+	{
+		const uint32_t *pIn = (const uint32_t *) (pSrc + (size_t) y * srcPitch);
+		uint16_t *pOut      = (uint16_t *) (pDst + (size_t) y * dstPitch);
+		for (uint32_t x = 0U; x < w; ++x)
+		{
+			const uint32_t p = pIn[x];
+			const uint32_t b = (p >> 0)  & 0xFFU;
+			const uint32_t g = (p >> 8)  & 0xFFU;
+			const uint32_t r = (p >> 16) & 0xFFU;
+			pOut[x] = (uint16_t) (((r & 0xF8U) << 8) | ((g & 0xFCU) << 3) | (b >> 3));
+		}
+	}
+}
 
 struct TCircleEglContext
 {
@@ -406,7 +428,21 @@ EGLSurface eglCreateWindowSurface (EGLDisplay dpy, EGLConfig config,
 	}
 
 	CBcmFrameBuffer *pFB = (CBcmFrameBuffer *) (uintptr_t) win;
-	if (pFB == 0 || pFB->GetBuffer () == 0 || pFB->GetDepth () != 32U)
+	if (pFB == 0 || pFB->GetBuffer () == 0 || pFB->GetWidth () == 0U || pFB->GetHeight () == 0U)
+	{
+		SetError (EGL_BAD_NATIVE_WINDOW);
+		return EGL_NO_SURFACE;
+	}
+
+	// Derive true bytes-per-pixel from firmware pitch/width rather than trusting
+	// GetDepth() alone: Raspberry Pi 5 firmware silently keeps a 16-bit RGB565
+	// framebuffer unless config.txt sets framebuffer_depth=32 and
+	// framebuffer_ignore_alpha=1 (Circle issue #511).
+	const uint32_t fbW       = pFB->GetWidth ();
+	const uint32_t fbH       = pFB->GetHeight ();
+	const uint32_t fbPitch   = pFB->GetPitch ();
+	const uint32_t actualBpp = fbPitch / fbW;
+	if (actualBpp != 4U && actualBpp != 2U)
 	{
 		SetError (EGL_BAD_NATIVE_WINDOW);
 		return EGL_NO_SURFACE;
@@ -422,38 +458,74 @@ EGLSurface eglCreateWindowSurface (EGLDisplay dpy, EGLConfig config,
 	surf->dpy       = &s_Display;
 	surf->cfg       = c;
 	surf->pFB       = pFB;
-	surf->width     = pFB->GetWidth ();
-	surf->height    = pFB->GetHeight ();
-	surf->pitch     = pFB->GetPitch ();
+	surf->width     = fbW;
+	surf->height    = fbH;
+	surf->pitch     = fbPitch;
+	surf->actualBpp = actualBpp;
 	surf->pFbBase   = (uint8_t *) (uintptr) pFB->GetBuffer ();
 	surf->fbPrimeFd = -1;
 
 	const uint32_t frameBytes = surf->pitch * surf->height;
 	const uint32_t totalBytes = pFB->GetSize ();
-	const uint32_t numBufs    = (totalBytes >= frameBytes * 2U) ? 2U : 1U;
-	uint32_t offsets[2]       = { 0U, (numBufs >= 2U) ? frameBytes : 0U };
+	uint32_t numBufs          = (totalBytes >= frameBytes * 2U) ? 2U : 1U;
 
-	/* Import Circle's contiguous physical framebuffer DRAM as a V3D PRIME FD */
-	const uintptr_t fbPhys = (uintptr_t) pFB->GetBuffer ();
-	if ((fbPhys & 4095U) == 0U && totalBytes >= frameBytes)
+	// Verify SetVirtualOffset() actually works before enabling double-buffered
+	// zero-copy scanout (Pi 5 mailbox firmware does not support virtual panning).
+	if (numBufs >= 2U)
 	{
-		const uint32_t alignedSize = (totalBytes + 4095U) & ~4095U;
-		uint32_t boHandle = 0U;
-		uint32_t boSize   = 0U;
-		if (v3d_drm_import_external_bo ((void *) fbPhys, alignedSize, &boHandle, &boSize) == 0)
+		if (!pFB->SetVirtualOffset (0U, surf->height) || !pFB->SetVirtualOffset (0U, 0U))
 		{
-			int primeFd = -1;
-			if (drmPrimeHandleToFD (s_Display.drmFd, boHandle,
-						DRM_RDWR, &primeFd) == 0)
+			numBufs = 1U;
+		}
+	}
+
+	uint32_t offsets[2] = { 0U, (numBufs >= 2U) ? frameBytes : 0U };
+
+	if (actualBpp == 4U)
+	{
+		/* Import Circle's contiguous 32-bit physical framebuffer DRAM as a V3D PRIME FD */
+		const uintptr_t fbPhys = (uintptr_t) pFB->GetBuffer ();
+		if ((fbPhys & 4095U) == 0U && totalBytes >= frameBytes)
+		{
+			const uint32_t alignedSize = (totalBytes + 4095U) & ~4095U;
+			uint32_t boHandle = 0U;
+			uint32_t boSize   = 0U;
+			if (v3d_drm_import_external_bo ((void *) fbPhys, alignedSize, &boHandle, &boSize) == 0)
 			{
-				surf->fbBoHandle = boHandle;
-				surf->fbPrimeFd  = primeFd;
+				int primeFd = -1;
+				if (drmPrimeHandleToFD (s_Display.drmFd, boHandle,
+							DRM_RDWR, &primeFd) == 0)
+				{
+					surf->fbBoHandle = boHandle;
+					surf->fbPrimeFd  = primeFd;
+				}
+				else
+				{
+					struct drm_gem_close cl = { boHandle, 0U };
+					drmIoctl (s_Display.drmFd, DRM_IOCTL_GEM_CLOSE, &cl);
+				}
 			}
-			else
-			{
-				struct drm_gem_close cl = { boHandle, 0U };
-				drmIoctl (s_Display.drmFd, DRM_IOCTL_GEM_CLOSE, &cl);
-			}
+		}
+	}
+	else
+	{
+		// 16-bit RGB565 fallback: never import as 32-bit zero-copy (which would
+		// overrun the BO and cause V3D MMU faults + striped colors).
+		numBufs = 1U;
+		offsets[1] = 0U;
+		if (CLogger::Get () != 0)
+		{
+			CLogger::Get ()->Write ("egl", LogWarning,
+				"Framebuffer is 16-bit RGB565 (pitch=%u for width=%u); using copy fallback. "
+				"On Pi 5 add framebuffer_depth=32 and framebuffer_ignore_alpha=1 under [pi5] in config.txt for 32-bit zero-copy.",
+				(unsigned) surf->pitch, (unsigned) surf->width);
+		}
+		surf->pShadowBgra = (uint8_t *) malloc ((size_t) surf->width * surf->height * 4U);
+		if (surf->pShadowBgra == 0)
+		{
+			free (surf);
+			SetError (EGL_BAD_ALLOC);
+			return EGL_NO_SURFACE;
 		}
 	}
 
@@ -470,6 +542,7 @@ EGLSurface eglCreateWindowSurface (EGLDisplay dpy, EGLConfig config,
 			struct drm_gem_close cl = { surf->fbBoHandle, 0U };
 			drmIoctl (s_Display.drmFd, DRM_IOCTL_GEM_CLOSE, &cl);
 		}
+		free (surf->pShadowBgra);
 		free (surf);
 		SetError (EGL_BAD_ALLOC);
 		return EGL_NO_SURFACE;
@@ -516,6 +589,7 @@ EGLBoolean eglDestroySurface (EGLDisplay dpy, EGLSurface surface)
 		struct drm_gem_close cl = { surf->fbBoHandle, 0U };
 		drmIoctl (s_Display.drmFd, DRM_IOCTL_GEM_CLOSE, &cl);
 	}
+	free (surf->pShadowBgra);
 	free (surf);
 	SetError (EGL_SUCCESS);
 	return EGL_TRUE;
@@ -762,20 +836,38 @@ EGLBoolean eglCircleBeginOverlay (EGLDisplay dpy, EGLSurface surface,
 
 		if (!surf->zeroCopy)
 		{
-			v3d_gl_mesa_readback_surface (s_CurCtx->mesaCtx, surf->mesaSurf,
-						      surf->pFbBase, surf->pitch);
+			if (surf->pShadowBgra != 0)
+			{
+				v3d_gl_mesa_readback_surface (s_CurCtx->mesaCtx, surf->mesaSurf,
+							      surf->pShadowBgra, surf->width * 4U);
+			}
+			else
+			{
+				v3d_gl_mesa_readback_surface (s_CurCtx->mesaCtx, surf->mesaSurf,
+							      surf->pFbBase, surf->pitch);
+			}
 		}
 	}
 
-	const uint32_t idx = surf->zeroCopy
-		? v3d_gl_mesa_surface_back_index (surf->mesaSurf)
-		: 0U;
-	uint8_t *pBack = surf->pFbBase + (size_t) idx * (size_t) surf->pitch * surf->height;
+	uint8_t *pBack = 0;
+	uint32_t backPitch = surf->pitch;
+	if (!surf->zeroCopy && surf->pShadowBgra != 0)
+	{
+		pBack     = surf->pShadowBgra;
+		backPitch = surf->width * 4U;
+	}
+	else
+	{
+		const uint32_t idx = surf->zeroCopy
+			? v3d_gl_mesa_surface_back_index (surf->mesaSurf)
+			: 0U;
+		pBack = surf->pFbBase + (size_t) idx * (size_t) surf->pitch * surf->height;
+	}
 
 	if (ppBackBuf != 0) { *ppBackBuf = pBack; }
 	if (pWidth    != 0) { *pWidth    = surf->width; }
 	if (pHeight   != 0) { *pHeight   = surf->height; }
-	if (pPitch    != 0) { *pPitch    = surf->pitch; }
+	if (pPitch    != 0) { *pPitch    = backPitch; }
 	if (pGpuUs    != 0) { *pGpuUs    = surf->lastGpuUs; }
 
 	SetError (EGL_SUCCESS);
@@ -787,6 +879,11 @@ void eglCircleEndOverlay (EGLSurface surface, uint32_t overlayHeight)
 	TCircleEglSurface *surf = (TCircleEglSurface *) surface;
 	if (surf == 0 || overlayHeight == 0U)
 	{
+		return;
+	}
+	if (!surf->zeroCopy && surf->pShadowBgra != 0)
+	{
+		// Shadow buffer will be converted & flushed to FB in eglSwapBuffers().
 		return;
 	}
 	if (overlayHeight > surf->height)
@@ -823,13 +920,30 @@ EGLBoolean eglSwapBuffers (EGLDisplay dpy, EGLSurface surface)
 
 		if (!surf->zeroCopy)
 		{
-			v3d_gl_mesa_readback_surface (s_CurCtx->mesaCtx, surf->mesaSurf,
-						      surf->pFbBase, surf->pitch);
-			CleanDataCacheRange ((uintptr) surf->pFbBase,
-					     (size_t) surf->pitch * surf->height);
+			if (surf->pShadowBgra != 0)
+			{
+				v3d_gl_mesa_readback_surface (s_CurCtx->mesaCtx, surf->mesaSurf,
+							      surf->pShadowBgra, surf->width * 4U);
+			}
+			else
+			{
+				v3d_gl_mesa_readback_surface (s_CurCtx->mesaCtx, surf->mesaSurf,
+							      surf->pFbBase, surf->pitch);
+			}
 		}
 	}
 	surf->flushedThisFrame = false;
+
+	if (!surf->zeroCopy)
+	{
+		if (surf->pShadowBgra != 0)
+		{
+			BlitBgraToRgb565 (surf->pFbBase, surf->pitch,
+					  surf->pShadowBgra, surf->width, surf->height);
+		}
+		CleanDataCacheRange ((uintptr) surf->pFbBase,
+				     (size_t) surf->pitch * surf->height);
+	}
 
 	if (surf->zeroCopy && surf->numBuffers >= 2U)
 	{

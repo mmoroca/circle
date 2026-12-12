@@ -117,6 +117,8 @@ otg_mode=1
 
 [pi5]
 kernel=kernel_2712.img
+framebuffer_depth=32
+framebuffer_ignore_alpha=1
 EOF
 	printf 'loglevel=4\n' > "${SD_MOUNT}/cmdline.txt"
 }

@@ -59,16 +59,21 @@ void CTeeBootLogDevice::SetScreenActive (boolean bActive)
 
 void CTeeBootLogDevice::PutCharOnFB (char ch)
 {
-	if (!m_bScreenActive || m_pFB == 0 || m_pFB->GetBuffer () == 0 || m_pFB->GetDepth () != 32U)
+	if (!m_bScreenActive || m_pFB == 0 || m_pFB->GetBuffer () == 0)
 	{
 		return;
 	}
 
-	const unsigned cw    = m_Font.GetCharWidth ();
-	const unsigned chH   = m_Font.GetCharHeight ();
-	const unsigned nW    = m_pFB->GetWidth ();
-	const unsigned nH    = m_pFB->GetHeight ();
+	const unsigned cw     = m_Font.GetCharWidth ();
+	const unsigned chH    = m_Font.GetCharHeight ();
+	const unsigned nW     = m_pFB->GetWidth ();
+	const unsigned nH     = m_pFB->GetHeight ();
 	const unsigned nPitch = m_pFB->GetPitch ();
+	const unsigned nBpp   = (nW > 0U) ? (nPitch / nW) : 0U;
+	if (nBpp != 4U && nBpp != 2U)
+	{
+		return;
+	}
 	const unsigned maxCols = (nW > 16U) ? ((nW - 16U) / cw) : 1U;
 	const unsigned maxRows = (nH > 16U) ? ((nH - 16U) / chH) : 1U;
 
@@ -105,10 +110,21 @@ void CTeeBootLogDevice::PutCharOnFB (char ch)
 	for (unsigned y = 0U; y < chH && (y0 + y) < nH; ++y)
 	{
 		const CCharGenerator::TPixelLine line = m_Font.GetPixelLine (ch, y);
-		uint32_t *pRow = (uint32_t *) (pBuf + (size_t) (y0 + y) * nPitch) + x0;
-		for (unsigned x = 0U; x < cw; ++x)
+		if (nBpp == 4U)
 		{
-			pRow[x] = m_Font.GetPixel (x, line) ? fg : bg;
+			uint32_t *pRow = (uint32_t *) (pBuf + (size_t) (y0 + y) * nPitch) + x0;
+			for (unsigned x = 0U; x < cw; ++x)
+			{
+				pRow[x] = m_Font.GetPixel (x, line) ? fg : bg;
+			}
+		}
+		else
+		{
+			uint16_t *pRow = (uint16_t *) (pBuf + (size_t) (y0 + y) * nPitch) + x0;
+			for (unsigned x = 0U; x < cw; ++x)
+			{
+				pRow[x] = m_Font.GetPixel (x, line) ? 0xEFBFU : 0x0000U;
+			}
 		}
 	}
 	CleanDataCacheRange ((uintptr) (pBuf + (size_t) y0 * nPitch), (size_t) chH * nPitch);
@@ -595,7 +611,13 @@ CKernel *CKernel::s_pThis = 0;
 CKernel::CKernel (void)
 :	m_Serial (0, FALSE),
 	m_Timer (&m_Interrupt),
-	m_FrameBuffer (m_Options.GetWidth (), m_Options.GetHeight (), 32, 0, 0, 0, TRUE),
+	m_FrameBuffer (m_Options.GetWidth (), m_Options.GetHeight (), 32, 0, 0, 0,
+#if RASPPI <= 4
+		       TRUE
+#else
+		       FALSE
+#endif
+		      ),
 	m_BootLog (&m_Serial, &m_FrameBuffer),
 	m_Logger (m_Options.GetLogLevel (), &m_Timer),
 	m_USBHCI (&m_Interrupt, &m_Timer, TRUE),

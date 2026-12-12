@@ -62,10 +62,11 @@ static void CopyLinearToFB (CBcmFrameBuffer *pFB, const uint8_t *pSrc,
 			    uint32_t nDstYOffset)
 {
 	const uint32_t nDstPitch = pFB->GetPitch ();
-	const uint32_t nDepth    = pFB->GetDepth ();
+	const uint32_t nFbW      = pFB->GetWidth ();
+	const uint32_t nActualBpp = (nFbW > 0U) ? (nDstPitch / nFbW) : 0U;
 	uint8_t *pDstBase        = (uint8_t *) (uintptr) pFB->GetBuffer () + (size_t) nDstYOffset * nDstPitch;
 
-	if (nDepth == 32U)
+	if (nActualBpp == 4U)
 	{
 		const size_t nRowBytes = (size_t) nW * 4U;
 		for (uint32_t y = 0U; y < nH; ++y)
@@ -75,7 +76,7 @@ static void CopyLinearToFB (CBcmFrameBuffer *pFB, const uint8_t *pSrc,
 				nRowBytes);
 		}
 	}
-	else if (nDepth == 16U)
+	else if (nActualBpp == 2U)
 	{
 		for (uint32_t y = 0U; y < nH; ++y)
 		{
@@ -275,6 +276,13 @@ vkCreateSwapchainKHR (VkDevice device,
 	sc->nextIndex       = 0U;
 	sc->presentMode     = pCreateInfo->presentMode;
 	sc->bDoubleBuffered = (pFB->GetVirtHeight () >= sc->height * 2U) ? 1 : 0;
+	if (sc->bDoubleBuffered)
+	{
+		if (!pFB->SetVirtualOffset (0U, sc->height) || !pFB->SetVirtualOffset (0U, 0U))
+		{
+			sc->bDoubleBuffered = 0;
+		}
+	}
 
 	vkGetDeviceQueue (device, 0U, 0U, &sc->queue);
 

@@ -41,7 +41,7 @@ void CTeeBootLogDevice::SetScreenActive (boolean bActive)
 
 void CTeeBootLogDevice::PutCharOnFB (char ch)
 {
-	if (!m_bScreenActive || m_pFB == 0 || m_pFB->GetBuffer () == 0 || m_pFB->GetDepth () != 32U)
+	if (!m_bScreenActive || m_pFB == 0 || m_pFB->GetBuffer () == 0)
 	{
 		return;
 	}
@@ -49,9 +49,10 @@ void CTeeBootLogDevice::PutCharOnFB (char ch)
 	const uint32_t w     = m_pFB->GetWidth ();
 	const uint32_t h     = m_pFB->GetHeight ();
 	const uint32_t pitch = m_pFB->GetPitch ();
+	const uint32_t bpp   = (w > 0U) ? (pitch / w) : 0U;
 	const uint32_t cw    = m_Font.GetCharWidth ();
 	const uint32_t chH   = m_Font.GetCharHeight ();
-	if (cw == 0U || chH == 0U || w < cw * 4U || h < chH * 4U)
+	if ((bpp != 4U && bpp != 2U) || cw == 0U || chH == 0U || w < cw * 4U || h < chH * 4U)
 	{
 		return;
 	}
@@ -76,10 +77,21 @@ void CTeeBootLogDevice::PutCharOnFB (char ch)
 	for (uint32_t y = 0U; y < chH && (y0 + y) < h; ++y)
 	{
 		const CCharGenerator::TPixelLine line = m_Font.GetPixelLine (ch, y);
-		uint32_t *pRow = (uint32_t *) (pBuf + (size_t) (y0 + y) * pitch) + x0;
-		for (uint32_t x = 0U; x < cw; ++x)
+		if (bpp == 4U)
 		{
-			pRow[x] = m_Font.GetPixel (x, line) ? 0xFFF2F6FCU : 0xFF000000U;
+			uint32_t *pRow = (uint32_t *) (pBuf + (size_t) (y0 + y) * pitch) + x0;
+			for (uint32_t x = 0U; x < cw; ++x)
+			{
+				pRow[x] = m_Font.GetPixel (x, line) ? 0xFFF2F6FCU : 0xFF000000U;
+			}
+		}
+		else
+		{
+			uint16_t *pRow = (uint16_t *) (pBuf + (size_t) (y0 + y) * pitch) + x0;
+			for (uint32_t x = 0U; x < cw; ++x)
+			{
+				pRow[x] = m_Font.GetPixel (x, line) ? 0xF7DFU : 0x0000U;
+			}
 		}
 	}
 	CleanDataCacheRange ((uintptr) (pBuf + (size_t) y0 * pitch), (size_t) chH * pitch);
@@ -428,7 +440,13 @@ CKernel *CKernel::s_pThis = 0;
 CKernel::CKernel (void)
 :	m_Serial (0, FALSE),
 	m_Timer (&m_Interrupt),
-	m_FrameBuffer (m_Options.GetWidth (), m_Options.GetHeight (), 32, 0, 0, 0, TRUE),
+	m_FrameBuffer (m_Options.GetWidth (), m_Options.GetHeight (), 32, 0, 0, 0,
+#if RASPPI <= 4
+		       TRUE
+#else
+		       FALSE
+#endif
+		      ),
 	m_BootLog (&m_Serial, &m_FrameBuffer),
 	m_Logger (m_Options.GetLogLevel (), &m_Timer),
 #ifndef QEMU_V3D_MOCK

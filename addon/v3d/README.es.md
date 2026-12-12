@@ -156,7 +156,7 @@ make -C addon/v3d/sample_vk3d -j"$(nproc)"
   --pi5-kernel addon/v3d/bench/circle/kernel_2712.img
 ```
 
-*(Consejo: añade `disable_overscan=1` en `config.txt` para salida HDMI nativa `1920×1080` sin márgenes negros.)*
+*(Consejos: añade `disable_overscan=1` en `config.txt` para salida HDMI nativa `1920×1080` sin márgenes negros. En **Raspberry Pi 5**, añade `framebuffer_depth=32` y `framebuffer_ignore_alpha=1` bajo `[pi5]` en `config.txt` para activar scanout zero-copy nativo de 32 bits; sin esas líneas el firmware de Pi 5 asigna un framebuffer RGB565 de 16 bits y `v3d_egl_circle` activa automáticamente el modo fallback de conversión a 16 bits.)*
 
 ### 6. Ejecutar el benchmark equivalente en Linux (Raspberry Pi OS)
 

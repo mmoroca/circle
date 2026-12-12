@@ -308,7 +308,13 @@ CKernel::CKernel (void)
 :	m_Serial (0, FALSE),
 	m_Timer (&m_Interrupt),
 	m_Logger (m_Options.GetLogLevel (), &m_Timer),
-	m_FrameBuffer (m_Options.GetWidth (), m_Options.GetHeight (), 32, 0, 0, 0, TRUE),
+	m_FrameBuffer (m_Options.GetWidth (), m_Options.GetHeight (), 32, 0, 0, 0,
+#if RASPPI <= 4
+		       TRUE
+#else
+		       FALSE
+#endif
+		      ),
 	m_V3D (&m_Interrupt)
 {
 	m_ActLED.Blink (3);

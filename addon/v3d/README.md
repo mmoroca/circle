@@ -158,7 +158,7 @@ First-time bootable SD image (or initialize a mounted FAT32 SD partition):
   --pi5-kernel addon/v3d/bench/circle/kernel_2712.img
 ```
 
-*(Tip: add `disable_overscan=1` to `config.txt` for native edge-to-edge `1920×1080` HDMI output.)*
+*(Tips: add `disable_overscan=1` to `config.txt` for native edge-to-edge `1920×1080` HDMI output. On **Raspberry Pi 5**, add `framebuffer_depth=32` and `framebuffer_ignore_alpha=1` under `[pi5]` in `config.txt` for native 32-bit zero-copy scanout; without them Pi 5 firmware allocates a 16-bit RGB565 framebuffer and `v3d_egl_circle` automatically falls back to software RGB565 conversion.)*
 
 ### 6. Run the Companion Linux Benchmark (Raspberry Pi OS)
 
